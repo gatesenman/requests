@@ -3092,3 +3092,42 @@ def test_json_decode_errors_are_serializable_deserializable():
     )
     deserialized_error = pickle.loads(pickle.dumps(json_decode_error))
     assert repr(json_decode_error) == repr(deserialized_error)
+
+
+class TestDigestAuthSchemeMatching:
+    """Digest auth must key off the WWW-Authenticate scheme, not substrings."""
+
+    def test_basic_realm_containing_digest_does_not_raise(self):
+        # Regression for https://github.com/psf/requests/issues/7661
+        auth = HTTPDigestAuth("alice", "secret")
+        req = requests.Request("GET", "http://example.com/api", auth=auth).prepare()
+        resp = requests.Response()
+        resp.status_code = 401
+        resp.headers["WWW-Authenticate"] = 'Basic realm="my-digest-service"'
+        resp.request = req
+        resp._content = b""
+        resp._content_consumed = True
+
+        # Must return the original response without KeyError.
+        out = auth.handle_401(resp)
+        assert out is resp
+        assert out.status_code == 401
+
+    def test_digest_scheme_still_detected_case_insensitive(self):
+        auth = HTTPDigestAuth("alice", "secret")
+        auth.init_per_thread_state()
+        auth._thread_local.chal = {
+            "realm": "x",
+            "nonce": "abc",
+            "qop": "auth",
+            "algorithm": "MD5",
+        }
+        header = auth.build_digest_header("GET", "http://example.com/api")
+        assert header is not None
+        assert header.startswith("Digest ")
+
+    def test_build_digest_header_missing_realm_returns_none(self):
+        auth = HTTPDigestAuth("alice", "secret")
+        auth.init_per_thread_state()
+        auth._thread_local.chal = {"nonce": "abc"}
+        assert auth.build_digest_header("GET", "http://example.com/") is None

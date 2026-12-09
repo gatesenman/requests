@@ -159,8 +159,11 @@ class HTTPDigestAuth(AuthBase):
         :rtype: str
         """
 
-        realm = self._thread_local.chal["realm"]
-        nonce = self._thread_local.chal["nonce"]
+        # Incomplete Digest challenges must not raise KeyError.
+        realm = self._thread_local.chal.get("realm")
+        nonce = self._thread_local.chal.get("nonce")
+        if realm is None or nonce is None:
+            return None
         qop = self._thread_local.chal.get("qop")
         algorithm = self._thread_local.chal.get("algorithm")
         opaque = self._thread_local.chal.get("opaque")
@@ -290,7 +293,11 @@ class HTTPDigestAuth(AuthBase):
                 seek(self._thread_local.pos)
         s_auth = r.headers.get("www-authenticate", "")
 
-        if "digest" in s_auth.lower() and self._thread_local.num_401_calls < 2:
+        # Match Digest as a WWW-Authenticate *scheme*, not as a substring of a
+        # parameter value (e.g. Basic realm="my-digest-service").
+        # See https://github.com/psf/requests/issues/7661
+        digest_scheme = re.search(r"(?:^|,)\s*digest\s", s_auth, flags=re.IGNORECASE)
+        if digest_scheme and self._thread_local.num_401_calls < 2:
             self._thread_local.num_401_calls += 1
             pat = re.compile(r"digest ", flags=re.IGNORECASE)
             self._thread_local.chal = parse_dict_header(pat.sub("", s_auth, count=1))
